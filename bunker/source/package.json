@@ -1,0 +1,1 @@
+{"name":"bunker-game","version":"1.0.0","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs","validate":"node --check dist/server/index.js && node --check public/app.js","test":"npm run build && node --test test/game.test.mjs","dev":"npm run build && node scripts/local-server.mjs"}}
