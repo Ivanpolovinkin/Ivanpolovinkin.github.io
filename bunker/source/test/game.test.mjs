@@ -30,15 +30,19 @@ test('private cards, no duplicates, card reveal, rounds, voting, reset, host per
  const views=await Promise.all(tokens.map(t=>call(t)));
  assert.equal(views[0].data.phase,'reveal');
  assert.equal(views[0].data.me.cards.length,7);
+ assert.equal(views[0].data.me.cards.find(c=>c.type==='profession').open,true);
+ assert.equal(new Set(views.map(v=>v.data.me.special.title)).size,4);
+ assert.equal(views[0].data.players.every(p=>p.special===null),true);
  const types=views[0].data.me.cards.map(c=>c.type);
  for(const type of types)assert.equal(new Set(views.map(v=>v.data.me.cards.find(c=>c.type===type).text)).size,4);
- for(const v of views){assert.equal(v.data.players.every(p=>p.opened.length===0),true);assert.ok(!JSON.stringify(v.data).includes('key'));assert.ok(!JSON.stringify(v.data).includes('token'));}
- const hidden=views[1].data.me.cards[0].text;assert.ok(!JSON.stringify(views[0].data).includes(hidden));
+ for(const v of views){assert.equal(v.data.players.every(p=>p.opened.length===1),true);assert.ok(!JSON.stringify(v.data).includes('key'));assert.ok(!JSON.stringify(v.data).includes('token'));}
+ const hidden=views[1].data.me.cards.find(c=>c.type==="fact").text;assert.ok(!JSON.stringify(views[0].data).includes(hidden));
  assert.equal((await call(tokens[0],{action:'voteStart'})).status,409);
- assert.equal((await call(tokens[0],{action:'reveal',type:'profession'})).status,200);
+ assert.equal((await call(tokens[0],{action:'reveal',type:'profession'})).status,400);
+ assert.equal((await call(tokens[0],{action:'reveal',type:'fact'})).status,200);
  assert.equal((await call(tokens[0],{action:'reveal',type:'health'})).status,409);
- for(let i=1;i<4;i++)assert.equal((await call(tokens[i],{action:'reveal',type:'profession'})).status,200);
- const after=(await call(tokens[0])).data;assert.equal(after.players.every(p=>p.opened.length===1),true);assert.ok(JSON.stringify(after).includes(hidden));
+ for(let i=1;i<4;i++)assert.equal((await call(tokens[i],{action:'reveal',type:'fact'})).status,200);
+ const after=(await call(tokens[0])).data;assert.equal(after.players.every(p=>p.opened.length===2),true);assert.ok(JSON.stringify(after).includes(hidden));
  assert.equal((await call(tokens[0],{action:'voteStart'})).status,200);
  const ids=after.players.map(p=>p.id);
  assert.equal((await call(tokens[0],{action:'vote',target:ids[0]})).status,400);
@@ -84,4 +88,56 @@ test('persistent database, CORS, untrusted origin blocked, HTTP assets',async()=
  const op=await worker.fetch(new Request('https://bunker.test/api/action',{method:'OPTIONS',headers:{Origin:'https://ivanpolovinkin.github.io'}}),{DB:db});assert.equal(op.status,204);assert.match(op.headers.get('Access-Control-Allow-Headers'),/X-Bunker-Token/);
  for(const path of ['/','/style.css','/app.js']){const res=await worker.fetch(new Request('https://bunker.test'+path),{DB:db});assert.equal(res.status,200);assert.ok((await res.text()).length>100);}
  await call(t,{action:'leave'});assert.equal((await call(t)).data.players.length,0);db.close();
+});
+test('special deck: one-use, age, redraw, trade, reveal, exile-only, persisted and private',async()=>{
+ const {call,db}=fixture(),t=[T(),T(),T(),T()];
+ for(let i=0;i<4;i++)await call(t[i],{action:'join',name:'S'+i});
+ await call(t[0],{action:'start',seats:1});
+ const ids=(await call(t[0])).data.players.map(p=>p.id);
+ const deck=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../decks/special.json',import.meta.url),'utf8'));
+ assert.equal((await db.prepare('SELECT text FROM cards_special').all()).results.length,18);
+ async function assign(i,title){
+  const row=await db.prepare("SELECT version,data FROM game_rooms WHERE id='main'").first(),s=JSON.parse(row.data);
+  s.players[i].special={...deck.find(c=>c.title===title),used:false};
+  await db.prepare("UPDATE game_rooms SET data=?,version=version+1 WHERE id='main'").bind(JSON.stringify(s)).run();
+ }
+ await assign(0,'Второе дыхание');
+ const age=x=>Number(x.match(/\d+/)[0]);
+ const before=(await call(t[0])).data.me.cards.find(c=>c.type==='biology').text;
+ assert.equal((await call(t[1])).data.players[0].special,null);
+ let result=await call(t[0],{action:'special'});
+ assert.equal(result.status,200);assert.equal(age(result.data.me.cards.find(c=>c.type==='biology').text),Math.max(18,age(before)-10));
+ assert.equal(result.data.me.canReveal,true);
+ assert.equal((await call(t[0],{action:'special'})).status,409);
+ assert.equal((await call(t[1])).data.players[0].special.title,'Второе дыхание');
+ await assign(1,'Новая биография');
+ const profession=(await call(t[1])).data.me.cards.find(c=>c.type==='profession').text;
+ result=await call(t[1],{action:'special'});
+ assert.notEqual(result.data.me.cards.find(c=>c.type==='profession').text,profession);
+ assert.equal(result.data.players[1].opened.find(c=>c.type==='profession').text,result.data.me.cards.find(c=>c.type==='profession').text);
+ await assign(2,'Обмен снаряжением');
+ const bag=v=>v.data.me.cards.find(c=>c.type==='baggage');
+ const a=bag(await call(t[2])).text,b=bag(await call(t[3])).text;
+ assert.equal((await call(t[3],{action:'reveal',type:'baggage'})).status,200);
+ assert.equal((await call(t[2],{action:'special',target:ids[2]})).status,400);
+ result=await call(t[2],{action:'special',target:ids[3]});
+ assert.equal(bag(result).text,b);assert.equal(bag(await call(t[3])).text,a);
+ assert.equal(bag(result).open,true);assert.equal(result.data.me.canReveal,true);
+ await assign(1,'Проверка документов');
+ assert.equal((await call(t[1],{action:'special',target:ids[3]})).status,200);
+ assert.ok((await call(t[0])).data.players[3].opened.some(c=>c.type==='fact'));
+ assert.equal((await call(t[3])).data.me.canReveal,false);
+ await assign(3,'Последний совет');
+ assert.equal((await call(t[3],{action:'special',target:ids[0]})).status,409);
+ for(let i=0;i<3;i++)assert.equal((await call(t[i],{action:'reveal',type:'health'})).status,200);
+ await call(t[0],{action:'voteStart'});
+ for(let i=0;i<4;i++)await call(t[i],{action:'vote',target:i===3?ids[0]:ids[3]});
+ assert.equal((await call(t[0],{action:'resolve'})).data.round,2);
+ assert.equal((await call(t[3])).data.me.canUseSpecial,true);
+ const previous=(await call(t[0])).data.me.cards.find(c=>c.type==='skill').text;
+ assert.equal((await call(t[3],{action:'special',target:ids[0]})).status,200);
+ assert.notEqual((await call(t[0])).data.me.cards.find(c=>c.type==='skill').text,previous);
+ assert.equal((await call(t[3])).data.me.special.used,true);
+ assert.equal((await call(t[3],{action:'special',target:ids[0]})).status,409);
+ db.close();
 });

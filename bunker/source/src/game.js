@@ -1,6 +1,6 @@
 // Server-side rules. Player secrets and unrevealed cards never enter public state.
 const TYPES = ['profession','biology','health','hobby','baggage','fact','skill'];
-const ALL_DECKS = [...TYPES,'catastrophe','shelter'];
+const ALL_DECKS = [...TYPES,'catastrophe','shelter','special'];
 const MAX = 8, MIN = 3, TTL = 48*60*60*1000;
 const CORS_ORIGIN = 'https://ivanpolovinkin.github.io';
 function fail(status, message){throw Object.assign(new Error(message),{status});}
@@ -15,8 +15,8 @@ function publicView(s,h){
  const me=player(s,h);
  const candidates=s.phase==='tie'?s.tie:active(s).map(p=>p.id);
  return {phase:s.phase,host:s.host,round:s.round,seats:s.seats,catastrophe:s.catastrophe,shelter:s.shelter,log:s.log,
-   players:s.players.map(p=>({id:p.id,name:p.name,out:p.out,opened:p.cards.filter(c=>c.open).map(c=>({type:c.type,text:c.text,round:c.round})),revealedThisRound:p.revealedRound===s.round,voted:Object.hasOwn(s.votes,p.id)})),
-   me:me?{id:me.id,name:me.name,out:me.out,cards:me.cards,canReveal:s.phase==='reveal'&&!me.out&&me.revealedRound!==s.round,hasVoted:Object.hasOwn(s.votes,me.id),vote:s.votes[me.id]||null}:null,
+   players:s.players.map(p=>({id:p.id,name:p.name,out:p.out,opened:p.cards.filter(c=>c.open).map(c=>({type:c.type,text:c.text,round:c.round})),special:p.special?.used?{title:p.special.title,description:p.special.description,used:true}:null,revealedThisRound:p.revealedRound===s.round||p.cards.every(c=>c.open),voted:Object.hasOwn(s.votes,p.id)})),
+   me:me?{id:me.id,name:me.name,out:me.out,cards:me.cards,special:me.special||null,canUseSpecial:canUseSpecial(s,me),canReveal:s.phase==='reveal'&&!me.out&&me.revealedRound!==s.round&&me.cards.some(c=>!c.open),hasVoted:Object.hasOwn(s.votes,me.id),vote:s.votes[me.id]||null}:null,
    candidates, ready:active(s).every(p=>p.revealedRound===s.round||p.cards.every(c=>c.open)), voteCount:Object.keys(s.votes).length,activeCount:active(s).length};
 }
 function randomIndex(n){return Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]/4294967296*n);}
@@ -26,10 +26,10 @@ async function getDecks(db){
  const result={};for(let i=0;i<ALL_DECKS.length;i++){
    const k=ALL_DECKS[i];let values=rows[i].results.map(r=>r.text);
    if(!values.length){
-     await db.batch(DECKS[k].map((v,j)=>db.prepare('INSERT OR IGNORE INTO cards_'+k+' (id,text) VALUES (?,?)').bind(j+1,v)));
+     await db.batch(DECKS[k].map((v,j)=>db.prepare('INSERT OR IGNORE INTO cards_'+k+' (id,text) VALUES (?,?)').bind(j+1,k==='special'?JSON.stringify(v):v)));
      values=(await db.prepare('SELECT text FROM cards_'+k+' ORDER BY id').all()).results.map(r=>r.text);
    }
-   if(values.length<(TYPES.includes(k)?MAX:1))fail(500,'Недостаточно карт в колоде '+k);
+   if(values.length<(TYPES.includes(k)||k==='special'?MAX:1))fail(500,'Недостаточно карт в колоде '+k);
    result[k]=shuffle(values);
  }return result;
 }
@@ -58,6 +58,43 @@ function eliminate(s,id){
  s.votes={};s.tie=[];
  // Host remains the moderator even when eliminated.
 }
+function canUseSpecial(s,p){
+ const c=p?.special;
+ return !!c&&!c.used&&(c.after?p.out&&['reveal','finished'].includes(s.phase):!p.out&&s.phase==='reveal');
+}
+function ageText(text,delta){
+ const match=text.match(/(\d+)\s+(?:год(?:а)?|лет)/);
+ if(!match)fail(400,'Возраст не указан в карте биологии.');
+ const n=Math.max(18,Math.min(100,Number(match[1])+delta));
+ const unit=n%100>=11&&n%100<=14?'лет':n%10===1?'год':n%10>=2&&n%10<=4?'года':'лет';
+ return text.replace(match[0],n+' '+unit);
+}
+async function useSpecial(db,s,p,b){
+ if(!canUseSpecial(s,p))fail(409,'Сейчас эту спецкарту использовать нельзя.');
+ const c=p.special,target=c.scope==='other'?active(s).find(x=>x.id===b.target&&x.id!==p.id):p;
+ if(!target)fail(400,'Выберите другого оставшегося участника.');
+ const type=c.effect==='age'?'biology':c.type;
+ if(!TYPES.includes(type))fail(500,'Недопустимый тип спецкарты.');
+ const card=target.cards.find(x=>x.type===type);
+ if(!card)fail(400,'Карта не найдена.');
+ if(c.effect==='age'){card.text=ageText(card.text,c.delta);}
+ else if(c.effect==='redraw'){
+   const rows=(await db.prepare('SELECT text FROM cards_'+type+' ORDER BY id').all()).results;
+   const occupied=new Set(s.players.flatMap(x=>x.cards.filter(y=>y.type===type).map(y=>y.text)));
+   const pool=rows.map(r=>r.text).filter(x=>!occupied.has(x));
+   if(!pool.length)fail(409,'В колоде нет свободных карт.');
+   card.text=pool[randomIndex(pool.length)];
+ }else if(c.effect==='swap'){
+   const own=p.cards.find(x=>x.type===type);if(!own||target===p)fail(400,'Обмен невозможен.');
+   [own.text,card.text]=[card.text,own.text];
+   if(own.open||card.open){own.open=card.open=true;own.round=card.round=s.round;}
+ }else if(c.effect==='expose'){
+   if(card.open)fail(409,'Эта карта уже открыта. Выберите другого участника.');
+   card.open=true;card.round=s.round;
+ }else fail(400,'Неизвестный эффект.');
+ c.used=true;event(s,p.name+' сыграл спецкарту «'+c.title+'»'+(target!==p?' на '+target.name:'')+'.');
+ return s;
+}
 async function action(db,s,h,b){
  let p=player(s,h);const a=b.action;
  if(a==='join'){
@@ -84,9 +121,9 @@ async function action(db,s,h,b){
    const seats=Number(b.seats);
    if(!Number.isInteger(seats)||seats<1||seats>=s.players.length)fail(400,'Выберите число мест меньше числа игроков.');
    const decks=await getDecks(db);
-   s.players.forEach((x,i)=>{x.cards=TYPES.map(k=>({type:k,text:decks[k][i],open:false,round:null}));x.out=false;x.revealedRound=0;});
+   s.players.forEach((x,i)=>{x.cards=TYPES.map(k=>({type:k,text:decks[k][i],open:k==='profession',round:k==='profession'?1:null}));x.special={...JSON.parse(decks.special[i]),used:false};x.out=false;x.revealedRound=0;});
    s.phase='reveal';s.round=1;s.seats=seats;s.votes={};s.tie=[];
-   s.catastrophe=decks.catastrophe[0];s.shelter=decks.shelter[0];event(s,'Партия началась. Откройте по одной карте.');return s;
+   s.catastrophe=decks.catastrophe[0];s.shelter=decks.shelter[0];event(s,'Профессии открыты автоматически. Выберите ещё одну карту.');return s;
  }
  if(a==='reveal'){
    if(s.phase!=='reveal'||p.out)fail(409,'Сейчас нельзя открывать карту.');
@@ -94,6 +131,7 @@ async function action(db,s,h,b){
    const c=p.cards.find(x=>x.type===b.type);if(!c||c.open)fail(400,'Эта карта уже открыта или не существует.');
    c.open=true;c.round=s.round;p.revealedRound=s.round;event(s,p.name+' открыл карту.');return s;
  }
+ if(a==='special')return useSpecial(db,s,p,b);
  if(a==='voteStart'){
    host(s,p);if(s.phase!=='reveal')fail(409,'Голосование сейчас недоступно.');
    if(!active(s).every(x=>x.revealedRound===s.round||x.cards.every(c=>c.open)))fail(409,'Дождитесь, пока все участники откроют карту.');
@@ -126,10 +164,10 @@ async function action(db,s,h,b){
  }
  if(a==='reset'){
    host(s,p);if(s.phase!=='finished')fail(409,'Сначала завершите текущую партию.');
-   const next=empty();next.players=s.players.map(x=>({...x,cards:[],out:false,revealedRound:0}));next.host=s.host;return next;
+   const next=empty();next.players=s.players.map(x=>({...x,cards:[],special:null,out:false,revealedRound:0}));next.host=s.host;return next;
  }
  if(a==='abort'){
-   host(s,p);const next=empty();next.players=s.players.map(x=>({...x,cards:[],out:false,revealedRound:0}));next.host=s.host;event(next,'Ведущий вернул игроков в лобби.');return next;
+   host(s,p);const next=empty();next.players=s.players.map(x=>({...x,cards:[],special:null,out:false,revealedRound:0}));next.host=s.host;event(next,'Ведущий вернул игроков в лобби.');return next;
  }
  fail(400,'Неизвестное действие.');
 }
@@ -145,7 +183,7 @@ export default {async fetch(req,env){
  }
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors(req)});
  try {
-   if(u.pathname==='/api/health')return json(req,{ok:true,version:'1.0'});
+   if(u.pathname==='/api/health')return json(req,{ok:true,version:'1.1'});
    const origin=req.headers.get('Origin');if(origin&&origin!==CORS_ORIGIN&&origin!==u.origin)fail(403,'Недопустимый источник запроса.');
    const h=await hash(token(req));
    if(u.pathname==='/api/state'&&req.method==='GET'){let {s}=await read(env.DB);if(Date.now()-s.updatedAt>TTL)s=empty();return json(req,publicView(s,h));}

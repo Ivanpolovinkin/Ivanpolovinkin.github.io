@@ -84,7 +84,7 @@ function lobby(){
   for(let i=1;i<n;i++){const o=el('option','',i);o.value=i;select.append(o);}
   seatChoice=seatChoice??Math.max(1,Math.floor(n/2));select.value=seatChoice;select.disabled=n<3||busy;select.addEventListener('change',()=>seatChoice=Number(select.value));
   const lbl=el('label','','Мест в бункере');lbl.htmlFor=select.id;
-  append(panel,lbl,select,el('p','small',n<3?'Для начала нужно минимум 3 игрока.':'Каждый раунд: раскрытие карты, обсуждение, голосование.'),button('Начать игру','primary full',()=>act('start',{seats:Number(select.value)}),n<3||busy));
+  append(panel,lbl,select,el('p','small',n<3?'Для начала нужно минимум 3 игрока.':'В первом раунде профессии открываются автоматически, затем каждый выбирает ещё одну карту.'),button('Начать игру','primary full',()=>act('start',{seats:Number(select.value)}),n<3||busy));
   frag.append(panel);
  }
  if(me)frag.append(button('Выйти из лобби','secondary full',()=>confirmAction('Выйти из лобби?','Ваше место освободится.','leave'),busy));
@@ -96,12 +96,37 @@ function card(c,own=false){
  const cat=CAT[c.type]||[c.type,'•'];const title=append(el('div','cat'),el('b','',cat[1]),el('span','',cat[0]));
  return append(x,title,el('div','value',c.text),el('div','state',(!own||c.open)?'Открыта · раунд '+c.round:active?'Открыть':'Скрыта'));
 }
+function specialCard(c,own=false){
+ const x=el('section','special-card'+(c.used?' used':''));
+ append(x,el('div','special-label','✷ ОСОБОЕ УСЛОВИЕ · '+(c.used?'ИСПОЛЬЗОВАНО':'ОДИН РАЗ')),el('h3','',c.title),el('p','',c.description));
+ if(own&&!c.used){
+   const eligible=state.me.canUseSpecial;
+   const targets=state.players.filter(p=>!p.out&&p.id!==state.me.id&&
+     (c.effect!=='expose'||!p.opened.some(x=>x.type===c.type)));
+   const enabled=eligible&&(c.scope!=='other'||targets.length>0);
+   x.append(button('Разыграть спецкарту','primary full',()=>playSpecial(c,targets),!enabled||busy));
+   if(!eligible)x.append(el('div','small',c.after&&!state.me.out?'Доступна после выбытия.':state.phase==='vote'||state.phase==='tie'?'Дождитесь следующего раунда.':'Сейчас недоступна.'));
+   else if(!enabled)x.append(el('div','small','Нет подходящих участников.'));
+ }
+ return x;
+}
+function playSpecial(c,targets){
+ if(c.scope!=='other'){confirmAction('Разыграть спецкарту?',c.description,'special');return;}
+ const d=byId('special-dialog'),select=byId('special-target');
+ byId('special-title').textContent=c.title;byId('special-desc').textContent=c.description;
+ select.replaceChildren(...targets.map(p=>{const o=el('option','',p.name);o.value=p.id;return o;}));
+ if(!select.options.length)return;
+ if(typeof d.showModal!=='function'){notice('Для выбора участника откройте игру в современном браузере.');return;}
+ d.returnValue='cancel';d.showModal();
+ d.addEventListener('close',()=>{if(d.returnValue==='ok')act('special',{target:select.value});},{once:true});
+}
 function mine(){
  const me=state.me,frag=document.createDocumentFragment();
  if(!me)return frag;
  frag.append(append(el('div','section-head'),el('h2','','Ваши карты'),el('span','',me.cards.filter(c=>c.open).length+' / '+me.cards.length+' открыто')));
- frag.append(el('p','hint',me.out?'Вы выбыли. Можно наблюдать за партией.':me.canReveal?'Выберите одну карту для раскрытия в этом раунде.':'Открытые карты видны остальным. Закрытые знаете только вы.'));
+ frag.append(el('p','hint',me.out?'Вы выбыли. Особое условие может оставаться доступным.':me.canReveal?(state.round===1&&me.cards.some(c=>c.type==='profession'&&c.open)?'Профессия уже открыта. Выберите ещё одну карту.':'Выберите одну карту для раскрытия в этом раунде.'):'Открытые карты видны остальным. Закрытые знаете только вы.'));
  const grid=el('div','card-grid');me.cards.forEach(c=>grid.append(card(c,true)));frag.append(grid);
+ if(me.special)frag.append(specialCard(me.special,true));
  return frag;
 }
 function others(){
@@ -112,7 +137,7 @@ function others(){
   const x=el('article','player-public'+(p.out?' out':''));
   const head=append(el('div','public-head'),el('div','avatar',initials(p.name)),el('strong','',p.name),p.id===state.me.id?labelTag('Вы'):null,p.out?labelTag('Выбыл','out'):state.phase==='reveal'?labelTag(p.revealedThisRound?'Открыл':'Ожидаем',p.revealedThisRound?'done':''):null);
   const grid=el('div','public-grid');p.opened.forEach(c=>grid.append(card(c)));
-  append(x,head,p.opened.length?grid:el('p','empty-note','Пока нет открытых карт.'));
+  append(x,head,p.opened.length?grid:el('p','empty-note','Пока нет открытых карт.'),p.special?specialCard(p.special):null);
   frag.append(x);
  }return frag;
 }
@@ -149,7 +174,7 @@ function game(){
  frag.append(tabs,tab==='mine'?mine():others());
  if(state.phase==='reveal'){
   const ready=state.players.filter(p=>!p.out&&p.revealedThisRound).length;
-  const box=append(el('section','control'),el('h3','','Раунд '+state.round),el('p','small',state.ready?'Все готовы к обсуждению и голосованию.':'Открыто карт: '+ready+' / '+state.activeCount),progress(ready,state.activeCount));
+  const box=append(el('section','control'),el('h3','','Раунд '+state.round),el('p','small',state.ready?'Все готовы к обсуждению и голосованию.':'Участников готовы: '+ready+' / '+state.activeCount),progress(ready,state.activeCount));
   if(isHost)box.append(button('Открыть голосование','primary full',()=>act('voteStart'),!state.ready||busy));
   frag.append(box);
  }

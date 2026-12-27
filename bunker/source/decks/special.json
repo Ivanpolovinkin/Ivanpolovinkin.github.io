@@ -1,0 +1,20 @@
+[
+{"title":"Второе дыхание","description":"Уменьшите свой возраст на 10 лет, но не ниже 18.","effect":"age","delta":-10,"scope":"self"},
+{"title":"Годы опыта","description":"Увеличьте свой возраст на 10 лет.","effect":"age","delta":10,"scope":"self"},
+{"title":"Новая биография","description":"Получите другую случайную профессию.","effect":"redraw","type":"profession","scope":"self"},
+{"title":"Медосмотр","description":"Получите новую случайную карту здоровья.","effect":"redraw","type":"health","scope":"self"},
+{"title":"Случайная находка","description":"Замените свой багаж случайным из колоды.","effect":"redraw","type":"baggage","scope":"self"},
+{"title":"Новый интерес","description":"Замените своё хобби случайным из колоды.","effect":"redraw","type":"hobby","scope":"self"},
+{"title":"Переобучение","description":"Обменяйтесь картами профессии с выбранным участником.","effect":"swap","type":"profession","scope":"other"},
+{"title":"Обмен снаряжением","description":"Обменяйтесь багажом с выбранным участником.","effect":"swap","type":"baggage","scope":"other"},
+{"title":"Урок мастерства","description":"Обменяйтесь навыками с выбранным участником.","effect":"swap","type":"skill","scope":"other"},
+{"title":"Проверка документов","description":"Раскройте скрытый факт выбранного участника.","effect":"expose","type":"fact","scope":"other"},
+{"title":"Вопрос о здоровье","description":"Раскройте скрытую карту здоровья выбранного участника.","effect":"expose","type":"health","scope":"other"},
+{"title":"Ревизия запасов","description":"Раскройте скрытый багаж выбранного участника.","effect":"expose","type":"baggage","scope":"other"},
+{"title":"Неожиданный поворот","description":"Замените профессию выбранного участника случайной.","effect":"redraw","type":"profession","scope":"other"},
+{"title":"Неравный обмен","description":"Замените багаж выбранного участника случайным.","effect":"redraw","type":"baggage","scope":"other"},
+{"title":"Прощальный подарок","description":"Только после выбытия: передайте свой багаж выбранному оставшемуся участнику взамен его багажа.","effect":"swap","type":"baggage","scope":"other","after":true},
+{"title":"Последнее признание","description":"Только после выбытия: раскройте скрытый факт выбранного оставшегося участника.","effect":"expose","type":"fact","scope":"other","after":true},
+{"title":"Посмертное наследие","description":"Только после выбытия: обменяйтесь навыками с оставшимся участником.","effect":"swap","type":"skill","scope":"other","after":true},
+{"title":"Последний совет","description":"Только после выбытия: замените навык оставшегося участника случайным.","effect":"redraw","type":"skill","scope":"other","after":true}
+]

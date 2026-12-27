@@ -115,3 +115,14 @@ dialog::backdrop{background:#060c0bcf}
  .card .cat{font-size:9px}.card .value{font-size:13px}.card .state{font-size:10px}
  .card-grid .card:last-child:nth-child(odd){min-height:54px}
 }
+
+/* One-use condition is distinct from the ordinary skill card. */
+.special-card{border:1px solid #ee98df;background:#302437;border-radius:12px;padding:10px 12px;margin:9px 0;color:var(--text);overflow-wrap:anywhere}
+.special-card .special-label{font-size:11px;letter-spacing:.07em;color:#f5afe9;font-weight:800;margin-bottom:5px}
+.special-card h3{margin:0 0 4px;font-size:16px}
+.special-card p{margin:0 0 8px;font-size:14px;line-height:1.35}
+.special-card .primary{background:#e8a4df;color:#29192f;min-height:40px}
+.special-card .small{margin-top:5px}
+.special-card.used{opacity:.8;border-color:#967a97}
+.player-public .special-card{margin-bottom:0}
+#special-dialog select{width:100%;margin-bottom:12px}
