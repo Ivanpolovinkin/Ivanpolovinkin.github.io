@@ -4,7 +4,7 @@ const ALL_DECKS = [...TYPES,'catastrophe','shelter','special'];
 const MAX = 8, MIN = 3, TTL = 48*60*60*1000;
 const CORS_ORIGIN = 'https://ivanpolovinkin.github.io';
 function fail(status, message){throw Object.assign(new Error(message),{status});}
-function empty(){return {phase:'lobby',players:[],host:null,round:0,seats:0,votes:{},tie:[],log:[],catastrophe:null,shelter:null,updatedAt:Date.now()};}
+function empty(){return {phase:'lobby',players:[],host:null,round:0,seats:0,votes:{},tie:[],log:[],events:[],catastrophe:null,shelter:null,updatedAt:Date.now()};}
 function active(s){return s.players.filter(p=>!p.out);}
 function player(s,h){return s.players.find(p=>p.key===h);}
 function host(s,p){if(!p || s.host!==p.id)fail(403,'Только ведущий может выполнить это действие.');}
@@ -14,7 +14,7 @@ function token(req){const t=req.headers.get('X-Bunker-Token')||'';if(!/^[a-f0-9]
 function publicView(s,h){
  const me=player(s,h);
  const candidates=s.phase==='tie'?s.tie:active(s).map(p=>p.id);
- return {phase:s.phase,host:s.host,round:s.round,seats:s.seats,catastrophe:s.catastrophe,shelter:s.shelter,log:s.log,
+ return {phase:s.phase,host:s.host,round:s.round,seats:s.seats,catastrophe:s.catastrophe,shelter:s.shelter,log:s.log,events:s.events||[],
    players:s.players.map(p=>({id:p.id,name:p.name,out:p.out,opened:p.cards.filter(c=>c.open).map(c=>({type:c.type,text:c.text,round:c.round})),special:p.special?.used?{title:p.special.title,description:p.special.description,used:true}:null,revealedThisRound:p.revealedRound===s.round||p.cards.every(c=>c.open),voted:Object.hasOwn(s.votes,p.id)})),
    me:me?{id:me.id,name:me.name,out:me.out,cards:me.cards,special:me.special||null,canUseSpecial:canUseSpecial(s,me),canReveal:s.phase==='reveal'&&!me.out&&me.revealedRound!==s.round&&me.cards.some(c=>!c.open),hasVoted:Object.hasOwn(s.votes,me.id),vote:s.votes[me.id]||null}:null,
    candidates, ready:active(s).every(p=>p.revealedRound===s.round||p.cards.every(c=>c.open)), voteCount:Object.keys(s.votes).length,activeCount:active(s).length};
@@ -33,6 +33,22 @@ async function getDecks(db){
    result[k]=shuffle(values);
  }return result;
 }
+async function drawEvent(db,s){
+ let rows=(await db.prepare('SELECT text FROM cards_event ORDER BY id').all()).results;
+ if(!rows.length){
+   await db.batch(DECKS.event.map((v,j)=>db.prepare('INSERT OR IGNORE INTO cards_event (id,text) VALUES (?,?)').bind(j+1,JSON.stringify(v))));
+   rows=(await db.prepare('SELECT text FROM cards_event ORDER BY id').all()).results;
+ }
+ const cards=rows.map(r=>JSON.parse(r.text));
+ const history=s.events??=[];
+ if(!cards.length)fail(500,'Колода событий пуста.');
+ // Draw without replacement for the first pass; avoid immediate repetition after exhaustion.
+ let choices=cards.filter(c=>!history.some(h=>h.title===c.title));
+ if(!choices.length)choices=cards.filter(c=>c.title!==history.at(-1)?.title);
+ if(!choices.length)choices=cards;
+ const c=choices[randomIndex(choices.length)];
+ history.push({...c,round:s.round});event(s,'Событие: '+c.title+'.');
+}
 async function read(db){
  const row=await db.prepare("SELECT version,data FROM game_rooms WHERE id='main'").first();
  if(row) return {version:row.version,s:JSON.parse(row.data)};
@@ -50,9 +66,10 @@ async function mutate(db,h,body){
  }
  fail(409,'Лобби изменилось. Повторите действие.');
 }
-function eliminate(s,id){
+async function eliminate(db,s,id){
  const p=active(s).find(p=>p.id===id);if(!p)fail(400,'Игрок уже выбыл.');
  p.out=true;event(s,p.name+' покидает игру.');
+ await drawEvent(db,s);
  if(active(s).length<=s.seats){s.phase='finished';event(s,'Бункер заполнен. Игра завершена.');}
  else{s.round++;s.phase='reveal';}
  s.votes={};s.tie=[];
@@ -123,7 +140,7 @@ async function action(db,s,h,b){
    const decks=await getDecks(db);
    s.players.forEach((x,i)=>{x.cards=TYPES.map(k=>({type:k,text:decks[k][i],open:k==='profession',round:k==='profession'?1:null}));x.special={...JSON.parse(decks.special[i]),used:false};x.out=false;x.revealedRound=0;});
    s.phase='reveal';s.round=1;s.seats=seats;s.votes={};s.tie=[];
-   s.catastrophe=decks.catastrophe[0];s.shelter=decks.shelter[0];event(s,'Профессии открыты автоматически. Выберите ещё одну карту.');return s;
+   s.events=[];s.catastrophe=decks.catastrophe[0];s.shelter=decks.shelter[0];event(s,'Профессии открыты автоматически. Выберите ещё одну карту.');return s;
  }
  if(a==='reveal'){
    if(s.phase!=='reveal'||p.out)fail(409,'Сейчас нельзя открывать карту.');
@@ -132,6 +149,14 @@ async function action(db,s,h,b){
    c.open=true;c.round=s.round;p.revealedRound=s.round;event(s,p.name+' открыл карту.');return s;
  }
  if(a==='special')return useSpecial(db,s,p,b);
+ if(a==='skipVote'){
+   host(s,p);
+   if(!['reveal','vote','tie'].includes(s.phase))fail(409,'Сейчас нельзя пропустить голосование.');
+   if(s.phase==='reveal'&&!active(s).every(x=>x.revealedRound===s.round||x.cards.every(c=>c.open)))fail(409,'Дождитесь раскрытия карт всеми участниками.');
+   if(Number(b.round)!==s.round)fail(409,'Этот раунд уже завершён.');
+   event(s,'Голосование пропущено. Никто не выбыл.');
+   await drawEvent(db,s);s.round++;s.phase='reveal';s.votes={};s.tie=[];return s;
+ }
  if(a==='voteStart'){
    host(s,p);if(s.phase!=='reveal')fail(409,'Голосование сейчас недоступно.');
    if(!active(s).every(x=>x.revealedRound===s.round||x.cards.every(c=>c.open)))fail(409,'Дождитесь, пока все участники откроют карту.');
@@ -149,12 +174,12 @@ async function action(db,s,h,b){
    if(Object.keys(s.votes).length!==active(s).length)fail(409,'Ещё не все проголосовали.');
    const counts={};for(const id of Object.values(s.votes))counts[id]=(counts[id]||0)+1;
    const max=Math.max(...Object.values(counts));const winners=Object.keys(counts).filter(id=>counts[id]===max);
-   if(winners.length===1){eliminate(s,winners[0]);return s;}
+   if(winners.length===1){await eliminate(db,s,winners[0]);return s;}
    s.phase='tie';s.tie=winners;s.votes={};event(s,'Ничья. Повторное голосование между лидерами.');return s;
  }
  if(a==='tieBreak'){
    host(s,p);if(s.phase!=='tie'||!s.tie.includes(b.target))fail(400,'Выберите одного из игроков с равным числом голосов.');
-   eliminate(s,b.target);return s;
+   await eliminate(db,s,b.target);return s;
  }
  if(a==='kick'){
    host(s,p);const x=s.players.find(y=>y.id===b.target);if(!x||x.id===p.id)fail(400,'Нельзя исключить себя.');
@@ -183,7 +208,7 @@ export default {async fetch(req,env){
  }
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors(req)});
  try {
-   if(u.pathname==='/api/health')return json(req,{ok:true,version:'1.1'});
+   if(u.pathname==='/api/health')return json(req,{ok:true,version:'1.2'});
    const origin=req.headers.get('Origin');if(origin&&origin!==CORS_ORIGIN&&origin!==u.origin)fail(403,'Недопустимый источник запроса.');
    const h=await hash(token(req));
    if(u.pathname==='/api/state'&&req.method==='GET'){let {s}=await read(env.DB);if(Date.now()-s.updatedAt>TTL)s=empty();return json(req,publicView(s,h));}

@@ -14,7 +14,7 @@ function cookieToken(){
  return t;
 }
 const SESSION=cookieToken();
-let state=null,tab='mine',busy=false,inFlight=false,seatChoice=null,scenarioOpen=false,logOpen=false,lastRender='',nameDraft='',initialized=false,generation=0;
+let state=null,tab='mine',busy=false,inFlight=false,seatChoice=null,scenarioOpen=false,logOpen=false,eventsOpen=false,lastRender='',nameDraft='',initialized=false,generation=0;
 function status(ok){const x=byId('connection');x.className='connection '+(ok?'online':'offline');x.querySelector('span').textContent=ok?'На связи':'Нет связи';}
 function notice(msg){byId('banner').textContent=msg||'';}
 async function request(path,body){
@@ -141,6 +141,21 @@ function others(){
   frag.append(x);
  }return frag;
 }
+function skipVote(){
+ confirmAction('Пропустить голосование?','Никто не выбывает. Откроется общее событие и начнётся новый раунд.','skipVote',{round:state.round});
+}
+function eventPanel(){
+ const list=state.events||[];if(!list.length)return null;
+ const latest=list.at(-1),box=el('section','event-card');
+ append(box,el('div','event-label','◈ СОБЫТИЕ · ПОСЛЕ РАУНДА '+latest.round),el('h3','',latest.title),el('p','',latest.description));
+ if(list.length>1){
+   const details=el('details','event-history');details.open=eventsOpen;details.addEventListener('toggle',()=>eventsOpen=details.open);
+   details.append(el('summary','','Предыдущие события'));
+   for(const c of list.slice(0,-1).reverse())details.append(append(el('div','event-past'),el('strong','','Раунд '+c.round+' · '+c.title),el('p','',c.description)));
+   box.append(details);
+ }
+ return box;
+}
 function game(){
  const frag=document.createDocumentFragment(),me=state.me,isHost=me?.id===state.host;
  if(!me){return append(el('section','panel'),el('h2','','Партия уже идёт'),el('p','','Новые игроки смогут войти после возврата в лобби. Эта страница обновляется автоматически.'));}
@@ -148,7 +163,7 @@ function game(){
  frag.append(append(el('div','gamebar'),stat('Раунд',state.round),stat('В игре',state.activeCount),stat('Мест',state.seats)));
  const detail=el('details','scenario');detail.open=scenarioOpen;detail.addEventListener('toggle',()=>scenarioOpen=detail.open);
  const description=(title,text)=>append(el('p'),el('strong','',title+' · '),document.createTextNode(text));
- append(detail,el('summary','','Условия катастрофы и бункера'),description('Катастрофа',state.catastrophe),description('Укрытие',state.shelter));frag.append(detail);
+ append(detail,el('summary','','Условия катастрофы и бункера'),description('Катастрофа',state.catastrophe),description('Укрытие',state.shelter));frag.append(detail);const globalEvent=eventPanel();if(globalEvent)frag.append(globalEvent);
  if(state.phase==='finished'){
    const survivors=state.players.filter(p=>!p.out).map(p=>p.name).join(', ');
    frag.append(append(el('section','statusbox'),el('h3','',me.out?'Партия завершена':'Вы в бункере!'),el('p','','Выжившие: '+survivors+'.')));
@@ -161,6 +176,7 @@ function game(){
    }
    if(isHost){
      box.append(button('Подвести итоги','primary full',()=>act('resolve'),busy||state.voteCount!==state.activeCount));
+     box.append(button('Пропустить голосование','secondary full skip',skipVote,busy));
      if(state.phase==='tie'){
       const tiebox=append(el('div','vote-options'),el('p','small','Ведущий может разрешить ничью после обсуждения:'));
       state.players.filter(p=>state.candidates.includes(p.id)).forEach(p=>tiebox.append(button('Исключить '+p.name,'danger-btn',()=>confirmAction('Разрешить ничью?',p.name+' покинет игру.','tieBreak',{target:p.id}),busy)));
@@ -175,7 +191,7 @@ function game(){
  if(state.phase==='reveal'){
   const ready=state.players.filter(p=>!p.out&&p.revealedThisRound).length;
   const box=append(el('section','control'),el('h3','','Раунд '+state.round),el('p','small',state.ready?'Все готовы к обсуждению и голосованию.':'Участников готовы: '+ready+' / '+state.activeCount),progress(ready,state.activeCount));
-  if(isHost)box.append(button('Открыть голосование','primary full',()=>act('voteStart'),!state.ready||busy));
+  if(isHost)box.append(button('Открыть голосование','primary full',()=>act('voteStart'),!state.ready||busy),button('Пропустить голосование','secondary full skip',skipVote,!state.ready||busy));
   frag.append(box);
  }
  if(isHost){

@@ -126,3 +126,12 @@ dialog::backdrop{background:#060c0bcf}
 .special-card.used{opacity:.8;border-color:#967a97}
 .player-public .special-card{margin-bottom:0}
 #special-dialog select{width:100%;margin-bottom:12px}
+
+.event-card{border:1px solid #e6af67;background:#392c22;border-radius:12px;padding:10px 12px;margin:0 0 10px;overflow-wrap:anywhere}
+.event-label{font-size:11px;font-weight:850;letter-spacing:.07em;color:#ffca89;margin-bottom:5px}
+.event-card h3{margin:0 0 4px;font-size:16px}
+.event-card p{font-size:14px;line-height:1.35;margin:0}
+.event-history{margin-top:8px;font-size:12px;color:#e5c4a4}.event-history summary{cursor:pointer}
+.event-past{margin-top:8px;padding-top:8px;border-top:1px solid #66503a}
+.event-past p{font-size:13px;margin-top:3px}
+.skip{margin-top:7px}
