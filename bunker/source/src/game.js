@@ -124,9 +124,17 @@ async function action(db,s,h,b){
    p={id:crypto.randomUUID(),key:h,name,out:false,cards:[],revealedRound:0};
    s.players.push(p);s.host??=p.id;event(s,name+' в лобби.');return s;
  }
+ // A visitor can only reopen an already completed (never ongoing) party.
+ if(a==='reopen'){
+   if(s.phase==='lobby')return s;
+   if(s.phase!=='finished')fail(409,'Нельзя закрыть незавершённую партию.');
+   if(p&&s.host!==p.id)fail(403,'Попросите ведущего завершить партию.');
+   return empty();
+ }
  if(!p)fail(401,'Сначала войдите в лобби.');
  if(a==='leave'){
    if(s.phase!=='lobby'&&s.phase!=='finished')fail(409,'Во время партии попросите ведущего исключить участника.');
+   if(s.phase==='finished'&&s.host===p.id)return empty();
    s.players=s.players.filter(x=>x.id!==p.id);
    if(!s.players.length)return empty();
    if(s.host===p.id)s.host=s.players[0].id;
@@ -187,12 +195,13 @@ async function action(db,s,h,b){
    else if(!x.out){x.out=true;delete s.votes[x.id];for(const k of Object.keys(s.votes))if(s.votes[k]===x.id)delete s.votes[k];s.tie=s.tie.filter(i=>i!==x.id);event(s,x.name+' отключён ведущим.');if(active(s).length<=s.seats){s.phase='finished';s.votes={};s.tie=[];}else if(s.phase==='tie'&&s.tie.length<2){s.phase='vote';s.votes={};s.tie=[];}}
    return s;
  }
- if(a==='reset'){
-   host(s,p);if(s.phase!=='finished')fail(409,'Сначала завершите текущую партию.');
-   const next=empty();next.players=s.players.map(x=>({...x,cards:[],special:null,out:false,revealedRound:0}));next.host=s.host;return next;
- }
- if(a==='abort'){
-   host(s,p);const next=empty();next.players=s.players.map(x=>({...x,cards:[],special:null,out:false,revealedRound:0}));next.host=s.host;event(next,'Ведущий вернул игроков в лобби.');return next;
+ if(['finishGame','reset','abort'].includes(a)){
+   host(s,p);
+   if(s.phase==='lobby')return s;
+   if(a==='reset'&&s.phase!=='finished')fail(409,'Сначала завершите текущую партию.');
+   // Keep the organizer in the fresh lobby, not the disconnected guests.
+   const next=empty();next.players=[{id:p.id,key:p.key,name:p.name,out:false,cards:[],special:null,revealedRound:0}];next.host=p.id;
+   event(next,'Партия завершена. Лобби открыто для новой игры.');return next;
  }
  fail(400,'Неизвестное действие.');
 }
@@ -208,7 +217,7 @@ export default {async fetch(req,env){
  }
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors(req)});
  try {
-   if(u.pathname==='/api/health')return json(req,{ok:true,version:'1.2'});
+   if(u.pathname==='/api/health')return json(req,{ok:true,version:'1.3'});
    const origin=req.headers.get('Origin');if(origin&&origin!==CORS_ORIGIN&&origin!==u.origin)fail(403,'Недопустимый источник запроса.');
    const h=await hash(token(req));
    if(u.pathname==='/api/state'&&req.method==='GET'){let {s}=await read(env.DB);if(Date.now()-s.updatedAt>TTL)s=empty();return json(req,publicView(s,h));}

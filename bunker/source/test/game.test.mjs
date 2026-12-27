@@ -77,7 +77,7 @@ test('tie vote, host break, disconnected player removal, repeated join and leave
  assert.equal((await call(t[0],{action:'tieBreak',target:ids[1]})).data.round,2);
  assert.equal((await call(t[0],{action:'kick',target:ids[2]})).data.phase,'finished');
  assert.equal((await call(t[0],{action:'reset'})).data.phase,'lobby');
- assert.equal((await call(t[0],{action:'leave'})).data.host,ids[1]);db.close();
+ assert.equal((await call(t[0],{action:'leave'})).data.host,null);db.close();
 });
 test('persistent database, CORS, untrusted origin blocked, HTTP assets',async()=>{
  const {call,db}=fixture();const t=T();
@@ -172,5 +172,39 @@ test('shared event exactly once per completed round; skip in reveal, vote and ti
  assert.equal(v.activeCount,3);assert.equal(v.events.length,4);assert.equal(new Set(v.events.map(x=>x.title)).size,4);
  assert.deepEqual((await call(t[1])).data.events,v.events);
  assert.equal((await db.prepare('SELECT text FROM cards_event').all()).results.length,24);
+ db.close();
+});
+test('organizer closes an ongoing game and absent guests free every seat; can start again',async()=>{
+ const {call,db}=fixture(),t=[T(),T(),T(),T(),T()];
+ for(let i=0;i<4;i++)await call(t[i],{action:'join',name:'Close '+i});
+ const start=(await call(t[0],{action:'start',seats:2})).data;
+ assert.equal((await call(t[4],{action:'reopen'})).status,409);
+ assert.equal((await call(t[1],{action:'finishGame'})).status,403);
+ assert.equal((await call(t[0],{action:'finishGame'})).status,200);
+ const v=(await call(t[0])).data;
+ assert.equal(v.phase,'lobby');assert.equal(v.players.length,1);assert.equal(v.host,start.host);
+ assert.equal(v.me.cards.length,0);assert.equal(v.me.special,null);assert.equal(v.round,0);
+ for(let i=1;i<4;i++)assert.equal((await call(t[i])).data.me,null);
+ for(let i=1;i<4;i++)assert.equal((await call(t[i],{action:'join',name:'Close '+i})).status,200);
+ assert.equal((await call(t[0],{action:'start',seats:3})).status,200);
+ assert.equal((await call(t[0],{action:'kick',target:(await call(t[1])).data.me.id})).data.phase,'finished');
+ assert.equal((await call(t[0],{action:'leave'})).data.players.length,0);
+ assert.equal((await call(t[4],{action:'join',name:'New organizer'})).data.host,(await call(t[4])).data.me.id);
+ db.close();
+});
+test('a visitor can reopen a legacy finished room but cannot interrupt a live game',async()=>{
+ const {call,db}=fixture(),t=[T(),T(),T(),T()];
+ for(let i=0;i<3;i++)await call(t[i],{action:'join',name:'Legacy '+i});
+ await call(t[0],{action:'start',seats:2});
+ const v=(await call(t[0])).data;
+ assert.equal((await call(t[3],{action:'reopen'})).status,409);
+ await call(t[0],{action:'kick',target:v.players[1].id});
+ assert.equal((await call(t[3])).data.phase,'finished');
+ assert.equal((await call(t[3])).data.me,null);
+ assert.equal((await call(t[1],{action:'reopen'})).status,403);
+ const next=(await call(t[3],{action:'reopen'})).data;
+ assert.equal(next.phase,'lobby');assert.equal(next.players.length,0);
+ assert.equal((await call(t[3],{action:'join',name:'New'})).status,200);
+ assert.equal((await call(t[0])).data.me,null);
  db.close();
 });

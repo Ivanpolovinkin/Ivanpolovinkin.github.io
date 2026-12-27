@@ -25,7 +25,7 @@ async function request(path,body){
  return payload;
 }
 function apply(next){
- const prev=state;state=next;
+ const prev=state;state=next;if(next.me?.name)nameDraft=next.me.name;
  if(prev?.phase!==next.phase&&next.phase==='lobby'){tab='mine';seatChoice=null;}
  if(next.phase==='lobby'&&prev?.players.length!==next.players.length)seatChoice=null;
  const signature=JSON.stringify(next);
@@ -158,7 +158,11 @@ function eventPanel(){
 }
 function game(){
  const frag=document.createDocumentFragment(),me=state.me,isHost=me?.id===state.host;
- if(!me){return append(el('section','panel'),el('h2','','Партия уже идёт'),el('p','','Новые игроки смогут войти после возврата в лобби. Эта страница обновляется автоматически.'));}
+ if(!me){
+  if(state.phase==='finished')return append(el('section','panel'),el('h2','','Предыдущая партия завершена'),el('p','','Не нужно ждать выхода остальных участников. Откройте лобби для новой игры.'),button('Открыть новое лобби','primary full',()=>confirmAction('Открыть новое лобби?','Результаты завершённой партии будут сброшены, а все места освободятся.','reopen'),busy));
+  return append(el('section','panel'),el('h2','','Партия уже идёт'),el('p','','Новые игроки смогут войти после возврата в лобби. Эта страница обновляется автоматически.'));
+ }
+ const finishControl=()=>button('Завершить партию','danger-btn full',()=>confirmAction('Завершить партию?','Все карты и результаты будут сброшены. Остальные участники освободят места; вы останетесь ведущим нового лобби.','finishGame'),busy);
  const stat=(l,v)=>append(el('div','stat'),el('span','',l),el('strong','',v));
  frag.append(append(el('div','gamebar'),stat('Раунд',state.round),stat('В игре',state.activeCount),stat('Мест',state.seats)));
  const detail=el('details','scenario');detail.open=scenarioOpen;detail.addEventListener('toggle',()=>scenarioOpen=detail.open);
@@ -166,7 +170,7 @@ function game(){
  append(detail,el('summary','','Условия катастрофы и бункера'),description('Катастрофа',state.catastrophe),description('Укрытие',state.shelter));frag.append(detail);const globalEvent=eventPanel();if(globalEvent)frag.append(globalEvent);
  if(state.phase==='finished'){
    const survivors=state.players.filter(p=>!p.out).map(p=>p.name).join(', ');
-   frag.append(append(el('section','statusbox'),el('h3','',me.out?'Партия завершена':'Вы в бункере!'),el('p','','Выжившие: '+survivors+'.')));
+   frag.append(append(el('section','statusbox'),el('h3','',me.out?'Партия завершена':'Вы в бункере!'),el('p','','Выжившие: '+survivors+'.'),isHost?finishControl():null));
  }else if(['vote','tie'].includes(state.phase)){
    const box=append(el('section','statusbox'),el('h3','',state.phase==='tie'?'Повторное голосование':'Голосование'),el('p','',state.voteCount+' / '+state.activeCount+' проголосовали. '+(me.out?'Вы наблюдаете.':me.hasVoted?'Ваш голос принят.':'Выберите, кто покинет игру.')));
    if(!me.out&&!me.hasVoted){
@@ -194,16 +198,15 @@ function game(){
   if(isHost)box.append(button('Открыть голосование','primary full',()=>act('voteStart'),!state.ready||busy),button('Пропустить голосование','secondary full skip',skipVote,!state.ready||busy));
   frag.append(box);
  }
- if(isHost){
+ if(isHost&&state.phase!=='finished'){
    const details=el('details','control');const summary=el('summary','','Управление ведущего');details.append(summary);
    const p=el('p','small','Удаляйте только участников, которые не будут продолжать.');details.append(p);
    if(state.phase!=='finished'){
     const list=el('div','slots');state.players.filter(p=>p.id!==me.id&&!p.out).forEach((p,i)=>list.append(slot(p,i,true)));details.append(list);
-    details.append(button('Завершить партию и вернуться в лобби','danger-btn full',()=>confirmAction('Завершить партию?','Все карты и результаты текущей партии будут сброшены.','abort'),busy));
-   }else details.append(button('Новая партия','primary full',()=>act('reset'),busy));
-   frag.append(details);
+   }
+   frag.append(details,finishControl());
  }
- if(state.phase==='finished')frag.append(button('Выйти','secondary full',()=>confirmAction('Выйти?','Ваше место освободится.','leave'),busy));
+ if(state.phase==='finished')frag.append(button('Выйти','secondary full',()=>confirmAction('Выйти?',isHost?'Вы закроете завершённую партию и освободите все места.':'Ваше место освободится.','leave'),busy));
  const log=el('details','log');log.open=logOpen;log.addEventListener('toggle',()=>logOpen=log.open);const list=el('ul');state.log.slice().reverse().forEach(x=>list.append(el('li','',x)));frag.append(append(log,el('summary','','Журнал действий'),list));
  return frag;
 }
